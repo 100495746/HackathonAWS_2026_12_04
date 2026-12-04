@@ -58,7 +58,7 @@ def lambda_handler(event, context):
             body = json.loads(event.get('body') or '{}')
             member_id = f"MEM-{str(uuid.uuid4())[:6].upper()}"
             item = {
-                'memberId': member_id,
+                'memberID': member_id,
                 'name': body.get('name', 'Socio Nuevo'),
                 'email': body.get('email', ''),
                 'club': body.get('club', 'General'),
@@ -84,7 +84,7 @@ def lambda_handler(event, context):
 
             payment_id = f"PAY-{str(uuid.uuid4())[:8].upper()}"
             payment = {
-                'paymentId': payment_id,
+                'paymentID': payment_id,
                 'memberId': member_id,
                 'amount': Decimal(str(body.get('amount', 15))),
                 'method': method_used,
@@ -98,7 +98,7 @@ def lambda_handler(event, context):
             body = json.loads(event.get('body') or '{}')
             name = body.get('name', 'Socio')
             amount = body.get('amount', 15)
-            msg = f"Aviso de SEA: Hola {name}, tienes una cuota pendiente de {amount} EUR."
+            msg = f"Aviso de SEA: Hola {name}, tienes una cuota pendiente de {amount} EUR. Consulta tu estado aquí: https://seacuotas.amplify.app"
 
             if SNS_TOPIC_ARN:
                 sns.publish(
