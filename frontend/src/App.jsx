@@ -95,28 +95,74 @@ const backend = {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Componentes pequeños
+// Estilo SEA: blanco, negro, naranja y tipografía mono
 // ─────────────────────────────────────────────────────────────
-function StatusBadge({ status }) {
-  const styles = {
-    PAGADO: 'bg-green-100 text-green-800',
-    PENDIENTE: 'bg-yellow-100 text-yellow-800',
-    VENCIDO: 'bg-red-100 text-red-800',
-  }
+const STATUS = {
+  PAGADO: { label: 'Pagado', dot: 'bg-ink', color: '#141414' },
+  PENDIENTE: { label: 'Pendiente', dot: 'bg-stone-300', color: '#d6d3d1' },
+  VENCIDO: { label: 'Vencido', dot: 'bg-sea', color: '#eb5a3c' },
+}
+
+const initials = (name = '') =>
+  name.split(' ').filter(Boolean).map((p) => p[0]).slice(0, 2).join('').toUpperCase()
+
+function Logo({ size = 'h-10 w-10 text-sm' }) {
   return (
-    <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${styles[status] || 'bg-gray-100 text-gray-700'}`}>
-      {status}
+    <div className={`grid ${size} shrink-0 place-items-center rounded-md bg-sea font-sans font-bold text-white`}>
+      SEA
+    </div>
+  )
+}
+
+function Label({ children, className = '' }) {
+  return <p className={`font-mono text-xs font-bold uppercase tracking-[0.15em] text-ink ${className}`}>{children}</p>
+}
+
+function StatusTag({ status }) {
+  const s = STATUS[status] || { label: status, dot: 'bg-stone-400' }
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap font-mono text-xs font-bold uppercase tracking-wider">
+      <span className={`h-2.5 w-2.5 ${s.dot}`} />
+      {s.label}
     </span>
   )
 }
 
 function Toast({ toast }) {
   if (!toast) return null
-  const color = toast.type === 'error' ? 'bg-red-600' : 'bg-gray-900'
   return (
-    <div className={`fixed bottom-6 right-6 ${color} text-white px-5 py-3 rounded-xl shadow-lg z-50`}>
+    <div className="fixed bottom-6 right-6 z-50 border-l-4 border-sea bg-ink px-5 py-3 font-mono text-sm text-white shadow-xl">
       {toast.text}
     </div>
+  )
+}
+
+function Skeleton({ className }) {
+  return <div className={`animate-pulse bg-stone-200 ${className}`} />
+}
+
+// Gráfico de donut en SVG (sin librerías)
+function Donut({ data }) {
+  const total = data.reduce((s, d) => s + d.value, 0) || 1
+  const r = 42
+  const c = 2 * Math.PI * r
+  let offset = 0
+  return (
+    <svg viewBox="0 0 100 100" className="h-36 w-36 -rotate-90">
+      <circle cx="50" cy="50" r={r} fill="none" stroke="#f5f5f4" strokeWidth="14" />
+      {data.map((d) => {
+        const len = (d.value / total) * c
+        const el = (
+          <circle
+            key={d.label}
+            cx="50" cy="50" r={r} fill="none" stroke={d.color} strokeWidth="14"
+            strokeDasharray={`${len} ${c - len}`} strokeDashoffset={-offset}
+          />
+        )
+        offset += len
+        return el
+      })}
+    </svg>
   )
 }
 
@@ -126,36 +172,44 @@ function Toast({ toast }) {
 function Dashboard({ members, loading, error, reload, showToast }) {
   const [clubFilter, setClubFilter] = useState('Todos')
   const [statusFilter, setStatusFilter] = useState('Todos')
+  const [search, setSearch] = useState('')
   const [sending, setSending] = useState(false)
   const [aiLoading, setAiLoading] = useState(false)
   const [aiSummary, setAiSummary] = useState('')
   const [busyId, setBusyId] = useState(null)
 
-  const clubs = useMemo(() => ['Todos', ...new Set(members.map((m) => m.club))], [members])
+  const clubs = useMemo(() => [...new Set(members.map((m) => m.club))], [members])
   const filtered = members.filter(
     (m) =>
       (clubFilter === 'Todos' || m.club === clubFilter) &&
-      (statusFilter === 'Todos' || m.status === statusFilter),
+      (statusFilter === 'Todos' || m.status === statusFilter) &&
+      m.name.toLowerCase().includes(search.trim().toLowerCase()),
   )
 
   const sum = (list) => list.reduce((s, m) => s + Number(m.amount || 0), 0)
   const paid = members.filter((m) => m.status === 'PAGADO')
   const unpaid = members.filter((m) => m.status !== 'PAGADO')
-  const kpis = [
-    { label: 'Total recaudado', value: euros(sum(paid)), color: 'text-green-600' },
-    { label: 'Pendiente de cobro', value: euros(sum(unpaid)), color: 'text-amber-600' },
-    { label: 'Tasa de cobro', value: members.length ? `${Math.round((paid.length / members.length) * 100)} %` : '—', color: 'text-blue-600' },
-    { label: 'Socios morosos', value: members.filter((m) => m.status === 'VENCIDO').length, color: 'text-red-600' },
-  ]
+  const overdue = members.filter((m) => m.status === 'VENCIDO')
+  const rate = members.length ? Math.round((paid.length / members.length) * 100) : 0
+  const countBy = (s) => members.filter((m) => m.status === s).length
+  const pct = (n) => (members.length ? Math.round((n / members.length) * 100) : 0)
+
+  const byClub = clubs.map((club) => {
+    const list = members.filter((m) => m.club === club)
+    const ok = list.filter((m) => m.status === 'PAGADO').length
+    return { club, total: list.length, ok, pending: sum(list.filter((m) => m.status !== 'PAGADO')) }
+  })
+
+  const month = new Date().toLocaleDateString('es-ES', { month: 'long', year: 'numeric' })
 
   async function handleReminders() {
     setSending(true)
     try {
       const r = await backend.sendReminders()
-      showToast(`📧 Se han enviado ${r.sentCount} correos de aviso`)
+      showToast(`${r.sentCount} recordatorios enviados`)
       if (r.errors?.length) console.warn('Errores SES:', r.errors)
     } catch (e) {
-      showToast(`❌ ${e.message}`, 'error')
+      showToast(`Error: ${e.message}`)
     } finally {
       setSending(false)
     }
@@ -168,7 +222,7 @@ function Dashboard({ members, loading, error, reload, showToast }) {
       const r = await backend.aiReport()
       setAiSummary(r.summary)
     } catch (e) {
-      showToast(`❌ ${e.message}`, 'error')
+      showToast(`Error: ${e.message}`)
     } finally {
       setAiLoading(false)
     }
@@ -178,10 +232,10 @@ function Dashboard({ members, loading, error, reload, showToast }) {
     setBusyId(memberId)
     try {
       await backend.updatePayment(memberId, 'EFECTIVO')
-      showToast('✅ Pago en efectivo registrado')
+      showToast('Pago en efectivo registrado')
       await reload()
     } catch (e) {
-      showToast(`❌ ${e.message}`, 'error')
+      showToast(`Error: ${e.message}`)
     } finally {
       setBusyId(null)
     }
@@ -191,7 +245,7 @@ function Dashboard({ members, loading, error, reload, showToast }) {
     const link = `${window.location.origin}/?pagar=${memberId}`
     try {
       await navigator.clipboard.writeText(link)
-      showToast('🔗 Enlace de pago copiado')
+      showToast('Enlace de pago copiado')
     } catch {
       showToast(link)
     }
@@ -201,139 +255,254 @@ function Dashboard({ members, loading, error, reload, showToast }) {
     try {
       await backend.seed()
       setAiSummary('')
-      showToast('🔄 Datos de la demo reiniciados')
+      showToast('Demo reiniciada')
       await reload()
     } catch (e) {
-      showToast(`❌ ${e.message}`, 'error')
+      showToast(`Error: ${e.message}`)
     }
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-6 py-8 space-y-6">
+    <>
       {/* Cabecera */}
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold text-gray-900">Panel de Cuotas SEA</h1>
-          <p className="text-gray-500">Tesorería de los clubs</p>
+      <header className="border-b border-ink bg-white">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-5">
+          <div className="flex items-center gap-3">
+            <Logo />
+            <p className="font-mono text-lg font-extrabold tracking-tight">Panel de cuotas</p>
+          </div>
+          <div className="flex items-center gap-6">
+            <span className="hidden items-center gap-2 font-mono text-xs font-bold uppercase tracking-wider text-stone-500 sm:inline-flex">
+              <span className={`h-2 w-2 ${isMock ? 'bg-stone-400' : 'bg-sea'}`} />
+              {isMock ? 'Datos de prueba' : 'Conectado a AWS'}
+            </span>
+            <button onClick={handleReset} className="font-mono text-sm font-bold underline underline-offset-4 hover:text-sea">
+              Reiniciar demo
+            </button>
+          </div>
         </div>
-        <span className={`px-3 py-1 rounded-full text-sm font-medium ${isMock ? 'bg-gray-200 text-gray-700' : 'bg-green-100 text-green-800'}`}>
-          {isMock ? '🧪 Modo prueba (datos ficticios)' : '☁️ Conectado a AWS'}
-        </span>
       </header>
 
-      {/* KPIs */}
-      <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {kpis.map((k) => (
-          <div key={k.label} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
-            <p className="text-sm text-gray-500">{k.label}</p>
-            <p className={`text-2xl font-bold mt-1 ${k.color}`}>{loading ? '…' : k.value}</p>
+      <main className="mx-auto max-w-6xl space-y-14 px-6 py-12">
+        {/* Hero */}
+        <section className="grid items-end gap-10 md:grid-cols-[1.4fr_1fr]">
+          <div>
+            <Label>Tesorería · {month}</Label>
+            <p className="mt-4 text-stone-500">Total recaudado</p>
+            {loading ? (
+              <Skeleton className="mt-2 h-20 w-72" />
+            ) : (
+              <p className="font-mono text-6xl font-extrabold tracking-tighter md:text-8xl">{euros(sum(paid))}</p>
+            )}
+            <div className="mt-6 max-w-md">
+              <div className="h-1.5 bg-stone-100">
+                <div className="h-full bg-sea transition-all duration-700" style={{ width: `${rate}%` }} />
+              </div>
+              <p className="mt-2 text-sm text-stone-500">
+                {rate} % cobrado · {paid.length} de {members.length} socios al día
+              </p>
+            </div>
           </div>
-        ))}
-      </section>
-
-      {/* Botones de acción */}
-      <section className="flex flex-wrap gap-3">
-        <button
-          onClick={handleReminders}
-          disabled={sending}
-          className="bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-semibold px-5 py-3 rounded-xl"
-        >
-          {sending ? 'Enviando…' : '📧 Lanzar recordatorio de impagos'}
-        </button>
-        <button
-          onClick={handleAi}
-          disabled={aiLoading}
-          className="bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-semibold px-5 py-3 rounded-xl"
-        >
-          {aiLoading ? 'Analizando…' : '✨ Analizar con IA (Bedrock)'}
-        </button>
-        <button
-          onClick={handleReset}
-          className="ml-auto text-sm text-gray-500 hover:text-gray-800 underline"
-        >
-          Reiniciar demo
-        </button>
-      </section>
-
-      {/* Resultado de la IA */}
-      {aiSummary && (
-        <section className="bg-purple-50 border border-purple-200 rounded-2xl p-5">
-          <p className="text-sm font-semibold text-purple-700 mb-1">✨ Diagnóstico de la IA</p>
-          <p className="text-gray-800 whitespace-pre-line">{aiSummary}</p>
+          <div className="flex flex-col gap-3">
+            <button
+              onClick={handleReminders}
+              disabled={sending}
+              className="flex items-center justify-between bg-sea px-6 py-4 text-left font-mono font-bold text-ink transition hover:brightness-95 disabled:opacity-60"
+            >
+              {sending ? 'Enviando…' : 'Avisar a quien no ha pagado'} <span>→</span>
+            </button>
+            <button
+              onClick={handleAi}
+              disabled={aiLoading}
+              className="flex items-center justify-between border border-ink px-6 py-4 text-left font-mono font-bold transition hover:bg-ink hover:text-white disabled:opacity-60"
+            >
+              {aiLoading ? 'Analizando…' : 'Analizar con IA'} <span>✦</span>
+            </button>
+          </div>
         </section>
-      )}
 
-      {/* Tabla de miembros */}
-      <section className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="flex flex-wrap gap-3 p-4 border-b border-gray-100">
-          <select value={clubFilter} onChange={(e) => setClubFilter(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-2">
-            {clubs.map((c) => <option key={c} value={c}>{c === 'Todos' ? 'Todos los clubs' : c}</option>)}
-          </select>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-2">
-            {['Todos', 'PAGADO', 'PENDIENTE', 'VENCIDO'].map((s) => (
-              <option key={s} value={s}>{s === 'Todos' ? 'Todos los estados' : s}</option>
-            ))}
-          </select>
-          <button onClick={reload} className="ml-auto text-sm text-gray-600 hover:text-gray-900">↻ Recargar</button>
-        </div>
+        {/* Resultado de la IA */}
+        {(aiSummary || aiLoading) && (
+          <section className="border-l-4 border-sea bg-stone-50 px-6 py-5">
+            <Label className="text-sea">Análisis IA · Amazon Bedrock</Label>
+            {aiLoading ? (
+              <div className="mt-3 space-y-2">
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-4/5" />
+              </div>
+            ) : (
+              <p className="mt-2 whitespace-pre-line leading-relaxed">{aiSummary}</p>
+            )}
+          </section>
+        )}
 
-        {error && <p className="p-4 text-red-600">❌ No se pudieron cargar los socios: {error}</p>}
+        {/* Cifras */}
+        <section className="grid grid-cols-2 border-y border-stone-200 md:grid-cols-4">
+          {[
+            { value: euros(sum(unpaid)), label: 'pendiente de cobro' },
+            { value: overdue.length, label: 'socios morosos' },
+            { value: members.length, label: 'socios' },
+            { value: clubs.length, label: 'clubs' },
+          ].map((k, i) => (
+            <div key={k.label} className={`px-6 py-8 ${i % 2 ? 'border-l' : 'md:border-l'} border-stone-200 ${i === 0 ? 'md:border-l-0' : ''} ${i > 1 ? 'border-t md:border-t-0' : ''}`}>
+              {loading ? <Skeleton className="h-10 w-20" /> : <p className="font-mono text-4xl font-extrabold tracking-tight">{k.value}</p>}
+              <p className="mt-1 text-stone-500">{k.label}</p>
+            </div>
+          ))}
+        </section>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead className="bg-gray-50 text-sm text-gray-500">
-              <tr>
-                <th className="px-4 py-3">Nombre</th>
-                <th className="px-4 py-3">Club</th>
-                <th className="px-4 py-3">Plan</th>
-                <th className="px-4 py-3">Importe</th>
-                <th className="px-4 py-3">Estado</th>
-                <th className="px-4 py-3">Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading && (
-                <tr><td colSpan={6} className="px-4 py-6 text-center text-gray-400">Cargando…</td></tr>
-              )}
-              {!loading && filtered.length === 0 && (
-                <tr><td colSpan={6} className="px-4 py-6 text-center text-gray-400">No hay socios con esos filtros</td></tr>
-              )}
-              {!loading && filtered.map((m) => (
-                <tr key={m.memberId} className="border-t border-gray-100">
-                  <td className="px-4 py-3">
-                    <p className="font-medium text-gray-900">{m.name}</p>
-                    <p className="text-xs text-gray-400">{m.email}</p>
-                  </td>
-                  <td className="px-4 py-3">{m.club}</td>
-                  <td className="px-4 py-3">{m.plan}</td>
-                  <td className="px-4 py-3">{euros(m.amount)}</td>
-                  <td className="px-4 py-3"><StatusBadge status={m.status} /></td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap gap-2">
-                      {m.status !== 'PAGADO' && (
-                        <button
-                          onClick={() => handleMarkPaid(m.memberId)}
-                          disabled={busyId === m.memberId}
-                          className="text-sm bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white px-3 py-1.5 rounded-lg"
-                        >
-                          {busyId === m.memberId ? '…' : 'Marcar pagado (efectivo)'}
-                        </button>
-                      )}
-                      <button
-                        onClick={() => handleCopyLink(m.memberId)}
-                        className="text-sm border border-gray-300 hover:bg-gray-50 px-3 py-1.5 rounded-lg"
-                      >
-                        Copiar enlace de pago
-                      </button>
-                    </div>
-                  </td>
-                </tr>
+        {/* Gráficos */}
+        <section className="grid gap-10 md:grid-cols-2">
+          <div>
+            <h2 className="font-mono text-xl font-extrabold">Por estado</h2>
+            <div className="mt-6 flex items-center gap-8">
+              <Donut data={Object.keys(STATUS).map((s) => ({ label: s, value: countBy(s), color: STATUS[s].color }))} />
+              <ul className="flex-1 space-y-3">
+                {Object.keys(STATUS).map((s) => (
+                  <li key={s} className="flex items-center justify-between">
+                    <span className="flex items-center gap-3">
+                      <span className={`h-3 w-3 ${STATUS[s].dot}`} />
+                      {STATUS[s].label}
+                    </span>
+                    <span className="font-mono font-bold">{pct(countBy(s))} %</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+          <div>
+            <h2 className="font-mono text-xl font-extrabold">Por club</h2>
+            <ul className="mt-6 space-y-4">
+              {byClub.map((c) => (
+                <li key={c.club}>
+                  <div className="flex justify-between text-sm">
+                    <span>{c.club}</span>
+                    <span className="font-mono font-bold">{c.ok}/{c.total} al día</span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 bg-stone-100">
+                    <div className="h-full bg-ink" style={{ width: `${c.total ? (c.ok / c.total) * 100 : 0}%` }} />
+                  </div>
+                </li>
               ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </div>
+            </ul>
+          </div>
+        </section>
+
+        {/* Socios */}
+        <section>
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+            <h2 className="font-mono text-3xl font-extrabold tracking-tight">Socios</h2>
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar por nombre…"
+              className="w-full border-b border-stone-300 bg-transparent py-2 outline-none focus:border-ink md:w-64"
+            />
+          </div>
+
+          {/* Filtros */}
+          <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 font-mono text-sm font-bold">
+            {['Todos', ...clubs].map((c) => (
+              <button
+                key={c}
+                onClick={() => setClubFilter(c)}
+                className={`pb-1 ${clubFilter === c ? 'border-b-2 border-ink' : 'text-stone-400 hover:text-ink'}`}
+              >
+                {c === 'Todos' ? 'Todos los clubs' : c}
+              </button>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {['Todos', ...Object.keys(STATUS)].map((s) => (
+              <button
+                key={s}
+                onClick={() => setStatusFilter(s)}
+                className={`border px-3 py-1.5 font-mono text-xs font-bold uppercase tracking-wider transition ${
+                  statusFilter === s ? 'border-ink bg-ink text-white' : 'border-stone-300 text-stone-500 hover:border-ink hover:text-ink'
+                }`}
+              >
+                {s === 'Todos' ? `Todos · ${members.length}` : `${STATUS[s].label} · ${countBy(s)}`}
+              </button>
+            ))}
+            <button onClick={reload} className="ml-auto font-mono text-xs font-bold uppercase tracking-wider text-stone-500 hover:text-ink">
+              ↻ Recargar
+            </button>
+          </div>
+
+          {error && <p className="mt-6 border-l-4 border-sea bg-stone-50 px-4 py-3 text-sm">No se pudieron cargar los socios: {error}</p>}
+
+          {/* Tabla */}
+          <div className="mt-6 overflow-x-auto">
+            <table className="w-full min-w-[720px] text-left">
+              <thead>
+                <tr className="border-b border-ink font-mono text-xs uppercase tracking-wider text-stone-500">
+                  <th className="py-3 pr-4 font-bold">Socio</th>
+                  <th className="py-3 pr-4 font-bold">Club</th>
+                  <th className="py-3 pr-4 font-bold">Plan</th>
+                  <th className="py-3 pr-4 font-bold">Importe</th>
+                  <th className="py-3 pr-4 font-bold">Estado</th>
+                  <th className="py-3 text-right font-bold">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading &&
+                  [1, 2, 3].map((i) => (
+                    <tr key={i} className="border-b border-stone-200">
+                      <td colSpan={6} className="py-5"><Skeleton className="h-4 w-1/2" /></td>
+                    </tr>
+                  ))}
+                {!loading && filtered.length === 0 && (
+                  <tr><td colSpan={6} className="py-10 text-center text-stone-400">No hay socios con esos filtros.</td></tr>
+                )}
+                {!loading &&
+                  filtered.map((m) => (
+                    <tr key={m.memberId} className="border-b border-stone-200 transition hover:bg-stone-50">
+                      <td className="py-4 pr-4">
+                        <div className="flex items-center gap-3">
+                          <div className="grid h-10 w-10 shrink-0 place-items-center bg-stone-100 font-mono text-xs font-bold">
+                            {initials(m.name)}
+                          </div>
+                          <div>
+                            <p className="font-medium">{m.name}</p>
+                            <p className="text-xs text-stone-400">{m.email}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-4 pr-4 text-stone-600">{m.club}</td>
+                      <td className="py-4 pr-4 text-stone-600">{m.plan}</td>
+                      <td className="py-4 pr-4 font-mono font-bold">{euros(m.amount)}</td>
+                      <td className="py-4 pr-4"><StatusTag status={m.status} /></td>
+                      <td className="py-4 text-right">
+                        <div className="flex justify-end gap-4 font-mono text-xs font-bold">
+                          {m.status !== 'PAGADO' && (
+                            <button
+                              onClick={() => handleMarkPaid(m.memberId)}
+                              disabled={busyId === m.memberId}
+                              className="whitespace-nowrap text-sea hover:underline disabled:opacity-50"
+                            >
+                              {busyId === m.memberId ? '…' : 'Marcar pagado →'}
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleCopyLink(m.memberId)}
+                            className="whitespace-nowrap text-stone-500 hover:text-ink hover:underline"
+                          >
+                            Copiar enlace
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+
+      <footer className="border-t border-stone-200">
+        <p className="mx-auto max-w-6xl px-6 py-6 font-mono text-xs text-stone-400">SEA · Spanish Entrepreneurship Association</p>
+      </footer>
+    </>
   )
 }
 
@@ -357,32 +526,73 @@ function PaymentPortal({ memberId, members, loading }) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-6">
-      <div className="bg-white rounded-3xl shadow-lg border border-gray-100 p-8 w-full max-w-md text-center space-y-5">
-        <p className="text-sm font-semibold text-orange-500">SEA · Portal de pago</p>
-        {loading && <p className="text-gray-400">Cargando…</p>}
-        {!loading && !member && <p className="text-red-600">No encontramos al socio "{memberId}".</p>}
+    <div className="flex min-h-screen flex-col">
+      <header className="border-b border-ink">
+        <div className="mx-auto flex max-w-xl items-center gap-3 px-6 py-5">
+          <Logo />
+          <p className="font-mono text-lg font-extrabold tracking-tight">Portal de pago</p>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-xl flex-1 px-6 py-12">
+        {loading && (
+          <div className="space-y-4">
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-12 w-64" />
+            <Skeleton className="h-24 w-full" />
+          </div>
+        )}
+
+        {!loading && !member && (
+          <p className="text-stone-600">No encontramos a ningún socio con el código «{memberId}».</p>
+        )}
+
         {!loading && member && (
           <>
-            <h1 className="text-2xl font-bold text-gray-900">Hola, {member.name}</h1>
-            <p className="text-gray-600">
-              Cuota <b>{member.plan.toLowerCase()}</b> del club <b>{member.club}</b>
-            </p>
-            <p className="text-5xl font-bold text-gray-900">{euros(member.amount)}</p>
+            <Label className="text-sea">Cuota {member.plan.toLowerCase()}</Label>
+            <h1 className="mt-3 font-mono text-4xl font-extrabold tracking-tight md:text-5xl">
+              Hola, {member.name.split(' ')[0]}.
+            </h1>
+            <p className="mt-3 text-stone-500">Este es el resumen de tu cuota en SEA.</p>
+
+            <dl className="mt-10 border-t border-stone-200">
+              {[
+                ['Socio', member.name],
+                ['Club', member.club],
+                ['Plan', member.plan],
+              ].map(([k, v]) => (
+                <div key={k} className="flex justify-between border-b border-stone-200 py-4">
+                  <dt className="text-stone-500">{k}</dt>
+                  <dd className="font-medium">{v}</dd>
+                </div>
+              ))}
+            </dl>
+
+            <div className="mt-8 flex items-end justify-between">
+              <span className="text-stone-500">Total</span>
+              <span className="font-mono text-5xl font-extrabold tracking-tighter">{euros(member.amount)}</span>
+            </div>
+
             {member.status === 'PAGADO' ? (
-              <p className="bg-green-100 text-green-800 rounded-xl py-3 font-semibold">✅ Esta cuota ya está pagada</p>
+              <p className="mt-8 flex items-center justify-between bg-ink px-6 py-4 font-mono font-bold text-white">
+                Cuota pagada. ¡Gracias! <span>✓</span>
+              </p>
             ) : (
               <button
                 onClick={pay}
-                className="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-lg font-semibold py-4 rounded-xl"
+                className="mt-8 flex w-full items-center justify-between bg-sea px-6 py-5 font-mono text-lg font-bold text-ink transition hover:brightness-95"
               >
-                💳 Pagar con tarjeta (Stripe)
+                Pagar con tarjeta <span>→</span>
               </button>
             )}
+            <p className="mt-4 font-mono text-xs text-stone-400">Pago seguro con Stripe · modo prueba</p>
           </>
         )}
-        <a href="/" className="block text-sm text-gray-400 hover:text-gray-700">Volver al panel</a>
-      </div>
+      </main>
+
+      <footer className="border-t border-stone-200">
+        <a href="/" className="mx-auto block max-w-xl px-6 py-6 font-mono text-xs text-stone-400 hover:text-ink">← Volver al panel</a>
+      </footer>
     </div>
   )
 }
@@ -397,8 +607,8 @@ export default function App() {
   const [error, setError] = useState('')
   const [toast, setToast] = useState(null)
 
-  function showToast(text, type = 'ok') {
-    setToast({ text, type })
+  function showToast(text) {
+    setToast({ text })
     setTimeout(() => setToast(null), 4000)
   }
 
@@ -426,9 +636,9 @@ export default function App() {
           try {
             await backend.updatePayment(id, 'STRIPE')
             storage.remove('payingMemberId')
-            showToast('🎉 ¡Pago completado y registrado en DynamoDB!')
+            showToast('Pago completado y registrado en DynamoDB ✓')
           } catch (e) {
-            showToast(`❌ ${e.message}`, 'error')
+            showToast(`Error: ${e.message}`)
           }
         }
       }
@@ -438,7 +648,7 @@ export default function App() {
   }, [])
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-white font-sans text-ink antialiased">
       {payMemberId ? (
         <PaymentPortal memberId={payMemberId} members={members} loading={loading} />
       ) : (
